@@ -22,6 +22,7 @@ No build step — plain HTML/CSS/JS, deploy by pushing to git (auto-deploys via 
 | `uno.html` | **Uno** — online card game, 2-10 players, polls `kellinnovations-server`'s `uno_game` blueprint |
 | `style.css` | Global dark theme; all CSS variables defined here |
 | `portfolio.css` | Portfolio-specific styles |
+| `confetti.js` | Eva & Scott wedding confetti, loaded on every page (temporary: delete the script tag from each page to retire it) |
 
 Woodworking (formerly `woodwork.html`/`gallery.html`/`shop.html`) now lives in its own repo and
 is rebranded as **Kelleher Workshop**, live at **kelleherworkshop.com** via GitHub Pages (custom
