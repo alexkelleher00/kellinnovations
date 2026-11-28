@@ -1,0 +1,1363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Maple Court</title>
+<!--
+  ══════════════════════════════════════════════════════════════════════
+  SANDBOX — neighborhood.html visual redesign preview.
+  Standalone. No API, no shared CSS, no repo wiring. Safe to open, safe
+  to delete. Nothing here is pushed. Mock houses / people / pets only.
+
+  What this is proving out:
+    · a single shared neighborhood MAP (not a grid of cards) you pan/zoom
+    · pixel-art houses, one per member, palette-swapped
+    · people walking the streets on waypoint loops
+    · a cat + a dog that are hand-built animated sprites, not emoji
+    · day → night cycle with lit windows + street lamps
+    · click a house → interior drawn to REAL furniture footprints
+      (flower pot = 1 tile, rug = 24, bed = 12) — the scale complaint
+
+  All sprites are code (tiny pixel grids blitted with fillRect) so the
+  file stays dependency-free. Swap the mock HOUSES[] array for the real
+  /housing payload to wire it in later.
+  ══════════════════════════════════════════════════════════════════════
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Silkscreen:wght@400;700&display=swap">
+<style>
+  /* Single committed visual world — a lamplit pixel town. One theme,
+     every colour painted explicitly so it holds on any host ground. */
+  :root {
+    --ink:      #0b0b16;
+    --panel:    rgba(14, 15, 28, 0.82);
+    --panel-bd: #2b2c46;
+    --edge:     #3a3b5c;
+    --text:     #e9e9f4;
+    --muted:    #9698c0;
+    --cyan:     #2fd3d3;
+    --cyan-dk:  #0c6e6e;
+    --amber:    #ffb454;
+    --shadow:   0 14px 40px rgba(0,0,0,0.55);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); }
+  body {
+    font-family: "DM Sans", system-ui, sans-serif;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    touch-action: none;
+  }
+
+  #stage { position: fixed; inset: 0; }
+  #world { position: absolute; inset: 0; display: block; cursor: grab; image-rendering: pixelated; }
+  #world.dragging { cursor: grabbing; }
+
+  /* ── Floating HUD ────────────────────────────────────────────────── */
+  .hud {
+    position: absolute; z-index: 5;
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px);
+    border: 1px solid var(--panel-bd);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+  }
+  .hud.tl { top: 16px; left: 16px; padding: 13px 16px 14px; }
+  .hud.tr { top: 16px; right: 16px; padding: 11px 12px; }
+
+  .plaque-name {
+    font-family: "Silkscreen", ui-monospace, monospace;
+    font-size: 19px; letter-spacing: 1px; line-height: 1;
+    color: var(--text);
+    text-shadow: 0 2px 0 #000, 0 0 14px rgba(47,211,211,0.25);
+  }
+  .plaque-sub {
+    margin-top: 7px; font-size: 12.5px; color: var(--muted); max-width: 240px; line-height: 1.35;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    margin-top: 10px; padding: 4px 9px;
+    font-family: "Silkscreen", ui-monospace, monospace;
+    font-size: 9.5px; letter-spacing: 0.5px;
+    color: #1c1204; background: var(--amber);
+    border-radius: 999px;
+  }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #1c1204; }
+
+  .ctl-row { display: flex; align-items: center; gap: 7px; }
+  .ctl-row + .ctl-row { margin-top: 8px; }
+  .btn {
+    appearance: none; border: 1px solid var(--edge);
+    background: rgba(255,255,255,0.03); color: var(--text);
+    font-family: "Silkscreen", ui-monospace, monospace;
+    font-size: 9.5px; letter-spacing: 0.4px;
+    padding: 8px 10px; border-radius: 9px; cursor: pointer;
+    transition: background .12s, border-color .12s, color .12s;
+    white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--cyan); }
+  .btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  .btn.on { background: var(--cyan); border-color: var(--cyan); color: #04201f; }
+
+  .scrub {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 10px 6px 8px; border: 1px solid var(--edge); border-radius: 9px;
+    background: rgba(255,255,255,0.03);
+  }
+  .scrub .glyph { font-size: 14px; width: 16px; text-align: center; }
+  .scrub .clock {
+    font-family: "Silkscreen", ui-monospace, monospace; font-size: 10px;
+    color: var(--muted); width: 42px; text-align: right; font-variant-numeric: tabular-nums;
+  }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none;
+    width: 128px; height: 4px; border-radius: 999px;
+    background: linear-gradient(90deg, #12305c, #2a2c4a 42%, #6a4a1e 62%, #b9832e);
+    outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--cyan); border: 2px solid #04201f; cursor: pointer;
+    box-shadow: 0 0 10px rgba(47,211,211,0.6);
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--cyan); border: 2px solid #04201f; cursor: pointer;
+  }
+
+  .hint {
+    position: absolute; z-index: 5; left: 50%; bottom: 16px; transform: translateX(-50%);
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px);
+    border: 1px solid var(--panel-bd); border-radius: 999px;
+    padding: 8px 16px; font-size: 12px; color: var(--muted);
+    box-shadow: var(--shadow); white-space: nowrap;
+  }
+  .hint b { color: var(--text); font-weight: 700; }
+  @media (max-width: 620px) {
+    .hud.tl .plaque-sub { display: none; }
+    .hint { font-size: 10.5px; padding: 7px 12px; }
+    input[type=range] { width: 92px; }
+  }
+
+  /* ── Interior peek modal ─────────────────────────────────────────── */
+  .peek {
+    position: absolute; inset: 0; z-index: 20;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(4,4,10,0.72);
+    -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+    padding: 20px;
+  }
+  .peek.open { display: flex; }
+  .peek-card {
+    background: #101124; border: 1px solid var(--panel-bd); border-radius: 16px;
+    box-shadow: var(--shadow);
+    width: min(94vw, 620px); padding: 18px 18px 16px; position: relative;
+  }
+  .peek-close {
+    position: absolute; top: 10px; right: 12px;
+    background: none; border: none; color: var(--muted); font-size: 22px;
+    cursor: pointer; line-height: 1;
+  }
+  .peek-close:hover { color: var(--text); }
+  .peek-title {
+    font-family: "Silkscreen", ui-monospace, monospace;
+    font-size: 15px; letter-spacing: 0.5px; margin: 2px 0 3px;
+  }
+  .peek-flavour { font-size: 12.5px; color: var(--muted); margin: 0 0 12px; line-height: 1.4; }
+  .peek-canvas-wrap {
+    background: #0a0a14; border: 1px solid var(--edge); border-radius: 10px;
+    overflow: hidden; line-height: 0;
+  }
+  #peekCanvas { width: 100%; height: auto; display: block; image-rendering: pixelated; }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 11px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i {
+    width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <canvas id="world"></canvas>
+
+  <div class="hud tl">
+    <div class="plaque-name">MAPLE&nbsp;COURT</div>
+    <div class="plaque-sub">Redesign preview for the Neighborhood page — one shared street, everyone's house on it.</div>
+    <div class="pill">SANDBOX BUILD · NOTHING PUBLISHED</div>
+  </div>
+
+  <div class="hud tr">
+    <div class="ctl-row">
+      <button class="btn on" id="btnLabels">LABELS</button>
+      <button class="btn" id="btnAuto">AUTO&nbsp;DAY/NIGHT</button>
+    </div>
+    <div class="ctl-row">
+      <div class="scrub">
+        <span class="glyph" id="todGlyph">☀</span>
+        <input type="range" id="todSlider" min="0" max="24" step="0.05" value="17.4" aria-label="Time of day">
+        <span class="clock" id="todClock">17:24</span>
+      </div>
+      <button class="btn" id="btnReset">RESET&nbsp;VIEW</button>
+    </div>
+  </div>
+
+  <div class="hint">
+    <b>Drag</b> to pan &nbsp;·&nbsp; <b>Scroll / pinch</b> to zoom &nbsp;·&nbsp; <b>Click a house</b> to look inside
+  </div>
+
+  <div class="peek" id="peek">
+    <div class="peek-card">
+      <button class="peek-close" id="peekClose" aria-label="Close">&times;</button>
+      <div class="peek-title" id="peekTitle">Inside</div>
+      <p class="peek-flavour" id="peekFlavour"></p>
+      <div class="peek-canvas-wrap"><canvas id="peekCanvas" width="360" height="264"></canvas></div>
+      <div class="legend">
+        <span><i style="background:#c07a48"></i> flower pot — 1 tile</span>
+        <span><i style="background:#8a4b3a"></i> rug — 24 tiles</span>
+        <span><i style="background:#4f7cae"></i> bed — 12 tiles</span>
+        <span><i style="background:#3f6f52"></i> couch — 8 tiles</span>
+        <span style="color:#c9cbe8">every piece uses its real footprint</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ══════════════════════════════════════════════════════════════════════
+   0 · helpers
+   ══════════════════════════════════════════════════════════════════════ */
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp  = (a, b, t) => a + (b - a) * t;
+function hash2(x, y) {                       // deterministic 0..1 noise
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = (h ^ (h >>> 13)) * 1274126177 | 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+function shade(hex, amt) {                   // amt -1..1  (dark..light)
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return hex;
+  const f = v => {
+    v = parseInt(v, 16);
+    v = amt < 0 ? v * (1 + amt) : v + (255 - v) * amt;
+    return clamp(Math.round(v), 0, 255).toString(16).padStart(2, "0");
+  };
+  return `#${f(m[1])}${f(m[2])}${f(m[3])}`;
+}
+function rgba(hex, a) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return hex;
+  return `rgba(${parseInt(m[1],16)},${parseInt(m[2],16)},${parseInt(m[3],16)},${a})`;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   1 · tiny pixel-sprite blitter
+   Sprites are arrays of equal-length strings; each char is a palette key,
+   '.' / ' ' are transparent. Drawn 1 canvas-unit per pixel in world space.
+   ══════════════════════════════════════════════════════════════════════ */
+function spr(str) {
+  const rows = str.split("\n").filter(r => r.length);
+  const w = Math.max(...rows.map(r => r.length));
+  return rows.map(r => r.padEnd(w, "."));
+}
+function blit(g, sprite, pal, ox, oy, flip) {
+  const w = sprite[0].length;
+  for (let r = 0; r < sprite.length; r++) {
+    const row = sprite[r];
+    for (let c = 0; c < w; c++) {
+      const ch = row[c];
+      if (ch === "." || ch === " ") continue;
+      const col = pal[ch];
+      if (!col) continue;
+      g.fillStyle = col;
+      g.fillRect(ox + (flip ? w - 1 - c : c), oy + r, 1, 1);
+    }
+  }
+}
+
+/* ── people: 12×16, dirs S / N / E (W = E flipped), frames idle,a,b ──── */
+const P_S_I = spr(`
+....hhhh....
+..hhhhhhhh..
+..hssssssh..
+..hs1ss1sh..
+..hssssssh..
+..hss11ssh..
+...hssssh...
+....1ss1....
+...tttttt...
+..tttttttt..
+.sttttttts..
+...tttttt...
+...pppppp...
+...pp..pp...
+...66..66...
+...66..66...`);
+const P_S_A = spr(`
+....hhhh....
+..hhhhhhhh..
+..hssssssh..
+..hs1ss1sh..
+..hssssssh..
+..hss11ssh..
+...hssssh...
+....1ss1....
+...tttttt...
+..tttttttt..
+s.tttttttt.s
+...tttttt...
+...pppppp...
+..ppp..pp...
+.66.....66..
+..6......6..`);
+const P_S_B = spr(`
+....hhhh....
+..hhhhhhhh..
+..hssssssh..
+..hs1ss1sh..
+..hssssssh..
+..hss11ssh..
+...hssssh...
+....1ss1....
+...tttttt...
+..tttttttt..
+s.tttttttt.s
+...tttttt...
+...pppppp...
+...pp..ppp..
+..66.....66.
+..6......6..`);
+const P_N_I = spr(`
+....hhhh....
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+...hhhhhh...
+....1hh1....
+...tttttt...
+..tttttttt..
+.sttttttts..
+...tttttt...
+...pppppp...
+...pp..pp...
+...66..66...
+...66..66...`);
+const P_N_A = spr(`
+....hhhh....
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+...hhhhhh...
+....1hh1....
+...tttttt...
+..tttttttt..
+s.tttttttt.s
+...tttttt...
+...pppppp...
+..ppp..pp...
+.66.....66..
+..6......6..`);
+const P_N_B = spr(`
+....hhhh....
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+..hhhhhhhh..
+...hhhhhh...
+....1hh1....
+...tttttt...
+..tttttttt..
+s.tttttttt.s
+...tttttt...
+...pppppp...
+...pp..ppp..
+..66.....66.
+..6......6..`);
+const P_E_I = spr(`
+...hhhh.....
+..hhhhhh....
+..hhsssss...
+..hhss11s...
+..hhsssss...
+..hhssss1...
+...hhsss....
+....1ss.....
+...ttttt....
+..tttttt....
+..ttttts....
+...ttttt....
+...ppppp....
+...pp.pp....
+..66..6.....
+..6...6.....`);
+const P_E_A = spr(`
+...hhhh.....
+..hhhhhh....
+..hhsssss...
+..hhss11s...
+..hhsssss...
+..hhssss1...
+...hhsss....
+....1ss.....
+...ttttt....
+..tttttt....
+.stttttt....
+...ttttt....
+...ppppp....
+..pp...pp...
+.66.....6...
+.6......6...`);
+const P_E_B = spr(`
+...hhhh.....
+..hhhhhh....
+..hhsssss...
+..hhss11s...
+..hhsssss...
+..hhssss1...
+...hhsss....
+....1ss.....
+...ttttt....
+..tttttt....
+..tttttts...
+...ttttt....
+...ppppp....
+...ppp.pp...
+..6....66...
+..6.....6...`);
+const PEOPLE_SPR = {
+  S: [P_S_I, P_S_A, P_S_B], N: [P_N_I, P_N_A, P_N_B], E: [P_E_I, P_E_A, P_E_B]
+};
+
+/* ── cat: side view (faces right), 16×12, 4 walk + 1 sit ────────────── */
+const CAT_W = [
+spr(`
+................
+.b.........bb...
+.bb.......b..b..
+..b......bbbbbb.
+..bb....bbdbbb1.
+..db...bbbbbbbb.
+...bbbbbbbbbbbc.
+..bbbbbbbbbbbbb.
+..bdbbdbbdbbbbb.
+..bccccccccccb..
+..b..b...b..b...
+..1..1...1..1...`),
+spr(`
+................
+b..........bb...
+bb........b..b..
+.b.......bbbbbb.
+.bb.....bbdbbb1.
+.db....bbbbbbbb.
+..bbbbbbbbbbbbc.
+.bbbbbbbbbbbbbb.
+.bdbbdbbdbbbbbb.
+.bccccccccccb...
+..b.b....b.b....
+..1.1....1.1....`),
+spr(`
+................
+.bb........bb...
+b..b......b..b..
+.bb......bbbbbb.
+..bb....bbdbbb1.
+..db...bbbbbbbb.
+...bbbbbbbbbbbc.
+..bbbbbbbbbbbbb.
+..bdbbdbbdbbbbb.
+..bccccccccccb..
+...b..b.b..b....
+...1..1.1..1....`),
+spr(`
+................
+..bb.......bb...
+.b..b.....b..b..
+..bb.....bbbbbb.
+...bb...bbdbbb1.
+...db..bbbbbbbb.
+....bbbbbbbbbbc.
+...bbbbbbbbbbbb.
+...bdbbdbbdbbbb.
+...bcccccccccb..
+....bb.....bb...
+....11.....11...`)
+];
+const CAT_SIT = spr(`
+................
+..........bb....
+.........b..b...
+.........bbbbb..
+.b.......bdbb1..
+.bb.....bbbbbbc.
+..b....bbbbbbbb.
+..bb..bbbbbbbbb.
+...bbbbbbbbbbcb.
+...bccccccccbb..
+...b.......b....
+...1.......1....`);
+
+/* ── dog: side view (faces right), 20×13, 4 walk + 1 sit ────────────── */
+const DOG_W = [
+spr(`
+....................
+.b................b.
+.bb..............bbb
+..b.............bbbb
+..bb..........bbbbb1
+...bbbbbbbbbbbbbbbmm
+..bbbbbbbbbbbbbbbbmm
+..bdbbbbbdbbbbbbbb1.
+..bbbbbbbbbbbbbbbb..
+..bmmmmmmmmmmmmmmb..
+..b..b......b...b...
+..b..b......b...b...
+..1..1......1...1...`),
+spr(`
+....................
+b.................b.
+bb...............bbb
+.b..............bbbb
+.bb...........bbbbb1
+..bbbbbbbbbbbbbbbbmm
+.bbbbbbbbbbbbbbbbbmm
+.bdbbbbbdbbbbbbbbb1.
+.bbbbbbbbbbbbbbbbb..
+.bmmmmmmmmmmmmmmmb..
+..b.b........b.b....
+..b.b........b.b....
+..1.1........1.1....`),
+spr(`
+....................
+.bb...............b.
+b..b.............bbb
+.bb.............bbbb
+..bb..........bbbbb1
+...bbbbbbbbbbbbbbbmm
+..bbbbbbbbbbbbbbbbmm
+..bdbbbbbdbbbbbbbb1.
+..bbbbbbbbbbbbbbbb..
+..bmmmmmmmmmmmmmmb..
+...b...b...b..b.....
+...b...b...b..b.....
+...1...1...1..1.....`),
+spr(`
+....................
+..bb..............b.
+.b..b............bbb
+..bb............bbbb
+...bb.........bbbbb1
+...bbbbbbbbbbbbbbbmm
+..bbbbbbbbbbbbbbbbmm
+..bdbbbbbdbbbbbbbb1.
+..bbbbbbbbbbbbbbbb..
+..bmmmmmmmmmmmmmmb..
+...bb.......bb......
+...bb.......bb......
+...11.......11......`)
+];
+const DOG_SIT = spr(`
+....................
+.................b..
+.b..............bbb.
+.bb............bbbbb
+..b..........bbbbbb1
+..bb......bbbbbbbbmm
+...bbbbbbbbbbbbbbbmm
+...bbbbbbbbbbbbbbb1.
+...bdbbbbbdbbbbbbb..
+...bmmmmmmmmmmmbb...
+...b..........b.b...
+...b..........b.b...
+...1..........1.1...`);
+
+/* palettes */
+const HAIR  = ["#2b1b12", "#5a3821", "#141414", "#7a5c3a", "#caa24a", "#8a8a94", "#a83c2a"];
+const SHIRT = ["#c0432f", "#2f6dc0", "#3aa657", "#c99a2e", "#7d4fbf", "#c04f8a", "#d7d7e0", "#2b2b3a", "#1f8f8f"];
+const PANTS = ["#37415a", "#5a4632", "#2a2a33", "#6a2f2f", "#3a5a44", "#444"];
+const CAT_PAL = [
+  { b: "#e08a3c", d: "#c06a22", c: "#f6e7d4", 1: "#20140f", p: "#e79ab0" },
+  { b: "#8f8f9a", d: "#6f6f7c", c: "#e8e8ee", 1: "#20140f", p: "#e79ab0" },
+  { b: "#3a3a44", d: "#2b2b33", c: "#c9c9d2", 1: "#0c0c0c", p: "#e79ab0" }
+];
+const DOG_PAL = [
+  { b: "#c8894a", d: "#a86a30", m: "#f2e6cf", 1: "#1c130e" },
+  { b: "#7c5230", d: "#5c3a20", m: "#e6d2b0", 1: "#140d08" },
+  { b: "#33333b", d: "#e6e6ee", m: "#e6e6ee", 1: "#0c0c0c" }
+];
+
+/* ══════════════════════════════════════════════════════════════════════
+   2 · the neighbourhood (mock data — swap for /housing later)
+   ══════════════════════════════════════════════════════════════════════ */
+const WORLD_W = 780, WORLD_H = 560;
+const ROAD_Y = 282, ROAD_H = 30;          // horizontal street centre band
+const VROAD_X = 388, VROAD_HALF = 16;     // vertical street (T-junction, north only)
+
+const HOUSES = [
+  { name: "The Kellehers", who: "Alex & family", wall: "#efe0b6", roof: "#7c4a3a", bx: 118, by: 250, row: "A", chimney: true,  layout: 0 },
+  { name: "Sam & Rosa",    who: "Sam Ortega",   wall: "#a9c6a3", roof: "#4b5f6f", bx: 300, by: 250, row: "A", chimney: false, layout: 1 },
+  { name: "Unit 3",        who: "Priya N.",     wall: "#9fc3d6", roof: "#6a5b7d", bx: 636, by: 250, row: "A", chimney: true,  layout: 2 },
+  { name: "The Okafors",   who: "Deb Okafor",   wall: "#d7a7a7", roof: "#5a7a4a", bx: 118, by: 486, row: "B", chimney: false, layout: 1 },
+  { name: "Marchetti",     who: "Gio & Lu",     wall: "#e6cf8a", roof: "#8a5a3a", bx: 320, by: 486, row: "B", chimney: true,  layout: 2 },
+  { name: "Dref & Lu",     who: "the loud one", wall: "#c3b7de", roof: "#4a6a6a", bx: 620, by: 486, row: "B", chimney: false, layout: 0 }
+];
+HOUSES.forEach(h => {
+  h.smoke = [];
+  h.plot = h.row === "A"
+    ? { x: h.bx - 72, y: h.by - 96, w: 144, h: 126, gate: "S" }
+    : { x: h.bx - 72, y: h.by - 96, w: 144, h: 126, gate: "N" };
+});
+
+const TREES = [
+  [42, 132], [738, 118], [46, 470], [742, 458], [402, 86],
+  [214, 176], [560, 176], [214, 402], [560, 402], [700, 300], [70, 300]
+].map(([x, y], i) => ({ x, y, seed: i * 7.13 }));
+
+const LAMPS = [[196, 264], [388, 264], [560, 264], [388, 316]].map(([x, y]) => ({ x, y }));
+
+/* people — waypoint loops in world coords, ping-ponged */
+function mkPerson(i, path) {
+  return {
+    path, idx: 1, x: path[0][0], y: path[0][1],
+    speed: 15 + hash2(i, 3) * 8,
+    dir: "S", phase: 0, wait: 0, moving: true,
+    pal: {
+      h: HAIR[(i * 3 + 1) % HAIR.length], s: "#f0c8a4", 1: "#241a1e",
+      t: SHIRT[(i * 5 + 2) % SHIRT.length], p: PANTS[(i * 2) % PANTS.length], 6: "#3b2b2b"
+    }
+  };
+}
+const PEOPLE = [
+  mkPerson(0, [[60, 270], [720, 270]]),
+  mkPerson(1, [[720, 294], [60, 294]]),
+  mkPerson(2, [[388, 24], [388, 268], [150, 268], [150, 150], [388, 150], [388, 24]]),
+  mkPerson(3, [[388, 40], [388, 300], [600, 300], [600, 430], [388, 300], [388, 40]]),
+  mkPerson(4, [[700, 282], [90, 282], [90, 430], [300, 430], [90, 430], [90, 282]]),
+  mkPerson(5, [[236, 300], [236, 470], [430, 470], [430, 300], [236, 300]])
+];
+
+/* pets — hand-built sprites, roam a region, sit + groom on arrival */
+function mkPet(kind, region, palIdx) {
+  return {
+    kind, region, pal: kind === "cat" ? CAT_PAL[palIdx] : DOG_PAL[palIdx],
+    x: region.x + region.w / 2, y: region.y + region.h / 2,
+    tx: region.x + region.w / 2, ty: region.y + region.h / 2,
+    speed: kind === "cat" ? 15 : 21, phase: 0, idle: 1.4, flip: false, blink: 0
+  };
+}
+const PETS = [
+  mkPet("cat", { x: 70, y: 150, w: 120, h: 92 }, 0),
+  mkPet("dog", { x: 150, y: 250, w: 470, h: 150 }, 0)
+];
+
+/* ══════════════════════════════════════════════════════════════════════
+   3 · canvas + camera
+   ══════════════════════════════════════════════════════════════════════ */
+const cv = document.getElementById("world");
+const g  = cv.getContext("2d");
+let DPR = 1, VW = 0, VH = 0;
+const cam = { x: WORLD_W / 2, y: WORLD_H / 2 - 6, zoom: 3 };
+let userZoomed = false;
+
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  VW = window.innerWidth; VH = window.innerHeight;
+  cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
+  cv.style.width = VW + "px"; cv.style.height = VH + "px";
+  if (!userZoomed) cam.zoom = clamp(Math.min(VW / 540, VH / 400), 2, 4.2);
+  clampCam();
+  buildGround();
+}
+function clampCam() {
+  const hw = VW / (2 * cam.zoom), hh = VH / (2 * cam.zoom);
+  cam.x = WORLD_W <= hw * 2 ? WORLD_W / 2 : clamp(cam.x, hw - 34, WORLD_W - hw + 34);
+  cam.y = WORLD_H <= hh * 2 ? WORLD_H / 2 : clamp(cam.y, hh - 34, WORLD_H - hh + 34);
+}
+const screenToWorld = (sx, sy) => ({
+  x: cam.x + (sx - VW / 2) / cam.zoom,
+  y: cam.y + (sy - VH / 2) / cam.zoom
+});
+function applyCam() {
+  const f = cam.zoom * DPR;
+  g.setTransform(f, 0, 0, f,
+    Math.round(VW * DPR / 2 - cam.x * f),
+    Math.round(VH * DPR / 2 - cam.y * f));
+}
+
+/* ── static ground, rendered once to an offscreen buffer ──────────── */
+const groundCv = document.createElement("canvas");
+let groundReady = false;
+function onRoad(x, y) {
+  if (y > ROAD_Y - ROAD_H / 2 && y < ROAD_Y + ROAD_H / 2) return true;
+  if (x > VROAD_X - VROAD_HALF && x < VROAD_X + VROAD_HALF && y < ROAD_Y) return true;
+  return false;
+}
+function onPath(x, y) {                       // gate → street stubs
+  for (const h of HOUSES) {
+    if (Math.abs(x - h.bx) > 9) continue;
+    if (h.row === "A" && y > h.by - 6 && y < ROAD_Y - ROAD_H / 2 + 2) return true;
+    if (h.row === "B" && y < h.by - 90 + 4 && y > ROAD_Y + ROAD_H / 2 - 2) return true;
+  }
+  return false;
+}
+function inPlot(x, y) {
+  for (const h of HOUSES) {
+    const p = h.plot;
+    if (x > p.x && x < p.x + p.w && y > p.y && y < p.y + p.h) return true;
+  }
+  return false;
+}
+function buildGround() {
+  groundCv.width = WORLD_W; groundCv.height = WORLD_H;
+  const c = groundCv.getContext("2d");
+  c.imageSmoothingEnabled = false;
+  for (let y = 0; y < WORLD_H; y += 4) {
+    for (let x = 0; x < WORLD_W; x += 4) {
+      const n = hash2(x, y);
+      let base;
+      if (onRoad(x, y))       base = n < 0.14 ? "#b6935f" : n > 0.9 ? "#d0b083" : "#c6a878";
+      else if (onPath(x, y))  base = n < 0.2 ? "#bd9564" : "#caa06e";
+      else if (inPlot(x, y))  base = n < 0.12 ? "#5a9c42" : n > 0.9 ? "#77bd58" : "#69ac4c";
+      else                    base = n < 0.12 ? "#4d8a38" : n > 0.88 ? "#72b657" : "#5fa246";
+      c.fillStyle = base;
+      c.fillRect(x, y, 4, 4);
+      if (!onRoad(x, y) && !onPath(x, y) && n > 0.972) {          // wildflowers
+        c.fillStyle = ["#f2e34d", "#e8ecef", "#e46b8a", "#d7d7ff"][((x + y) >> 2) & 3];
+        c.fillRect(x + 1, y + 1, 2, 2);
+      }
+      if (onRoad(x, y) && n > 0.93) { c.fillStyle = "#a9855a"; c.fillRect(x, y, 3, 2); }
+    }
+  }
+  // road kerbs
+  c.fillStyle = "#9a7c52";
+  c.fillRect(0, ROAD_Y - ROAD_H / 2 - 1, WORLD_W, 2);
+  c.fillRect(0, ROAD_Y + ROAD_H / 2 - 1, WORLD_W, 2);
+  c.fillRect(VROAD_X - VROAD_HALF - 1, 0, 2, ROAD_Y - ROAD_H / 2);
+  c.fillRect(VROAD_X + VROAD_HALF - 1, 0, 2, ROAD_Y - ROAD_H / 2);
+  // dashed centre line
+  c.fillStyle = "rgba(255,255,255,0.35)";
+  for (let x = 8; x < WORLD_W; x += 26) c.fillRect(x, ROAD_Y - 1, 12, 2);
+  groundReady = true;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   4 · entity drawing (all in world space, feet-anchored, y-sorted)
+   ══════════════════════════════════════════════════════════════════════ */
+let glows = [];
+function shadowEllipse(x, y, rx, ry) {
+  g.fillStyle = "rgba(0,0,0,0.26)";
+  g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill();
+}
+
+function drawHouse(h, t, night) {
+  const bw = 50, bh = 34, rh = 21, over = 6;
+  const x0 = h.bx - bw / 2, y0 = h.by - bh;
+  shadowEllipse(h.bx, h.by, bw / 2 + 3, 8);
+
+  // walls
+  g.fillStyle = h.wall; g.fillRect(x0, y0, bw, bh);
+  g.fillStyle = shade(h.wall, -0.13); g.fillRect(x0 + bw * 0.66, y0, bw * 0.34, bh);
+  g.fillStyle = shade(h.wall, 0.16);  g.fillRect(x0, y0, 2, bh);
+  g.fillStyle = shade(h.wall, -0.32); g.fillRect(x0, h.by - 4, bw, 4);   // foundation
+
+  // door
+  g.fillStyle = shade(h.roof, -0.18); g.fillRect(h.bx - 6, h.by - 21, 12, 21);
+  g.fillStyle = shade(h.roof, -0.34); g.fillRect(h.bx - 6, h.by - 21, 12, 2);
+  g.fillStyle = "#f4c65a"; g.fillRect(h.bx + 3, h.by - 11, 1, 2);
+  g.fillStyle = shade(h.wall, 0.2); g.fillRect(h.bx - 9, h.by - 2, 18, 2);  // step
+
+  // windows
+  const winY = y0 + 9;
+  for (const wx of [x0 + 6, x0 + bw - 18]) {
+    if (night > 0.05) {
+      g.fillStyle = "#ffce6b"; g.fillRect(wx, winY, 12, 10);
+      g.fillStyle = "#fff0c2"; g.fillRect(wx + 1, winY + 1, 4, 3);
+      glows.push({ x: wx + 6, y: winY + 5, r: 34, col: "#ffcf7a", i: night * 0.9 });
+    } else {
+      g.fillStyle = "#bfe3f2"; g.fillRect(wx, winY, 12, 10);
+      g.fillStyle = "#dff3fb"; g.fillRect(wx + 1, winY + 1, 4, 3);
+    }
+    g.fillStyle = shade(h.wall, -0.4);
+    g.fillRect(wx - 1, winY - 1, 14, 1); g.fillRect(wx - 1, winY + 10, 14, 1);
+    g.fillRect(wx - 1, winY - 1, 1, 12); g.fillRect(wx + 12, winY - 1, 1, 12);
+    g.fillRect(wx + 5, winY, 1, 10); g.fillRect(wx, winY + 4, 12, 1);
+  }
+
+  // roof
+  g.fillStyle = h.roof;
+  g.beginPath();
+  g.moveTo(x0 - over, y0); g.lineTo(x0 + bw + over, y0);
+  g.lineTo(h.bx + bw / 2 - 5, y0 - rh); g.lineTo(h.bx - bw / 2 + 5, y0 - rh);
+  g.closePath(); g.fill();
+  g.fillStyle = shade(h.roof, 0.22);
+  g.fillRect(h.bx - bw / 2 + 5, y0 - rh, bw - 10, 2);
+  g.strokeStyle = shade(h.roof, -0.24); g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    const yy = y0 - rh + (rh / 4) * i, inset = (over + 5) * (i / 4);
+    g.beginPath(); g.moveTo(x0 - over + inset, yy); g.lineTo(x0 + bw + over - inset, yy); g.stroke();
+  }
+  g.fillStyle = shade(h.wall, 0.1);                                   // gable
+  g.beginPath();
+  g.moveTo(h.bx, y0 - rh + 3); g.lineTo(h.bx - 7, y0 - 1); g.lineTo(h.bx + 7, y0 - 1);
+  g.closePath(); g.fill();
+
+  // chimney + smoke
+  if (h.chimney) {
+    g.fillStyle = shade(h.wall, -0.3);
+    g.fillRect(h.bx + 13, y0 - rh + 1, 7, 15);
+    g.fillStyle = shade(h.wall, -0.45);
+    g.fillRect(h.bx + 13, y0 - rh + 1, 7, 2);
+    for (const s of h.smoke) {
+      g.fillStyle = rgba("#e8e8ef", s.a * (0.35 + night * 0.4));
+      g.fillRect(Math.round(s.x), Math.round(s.y), s.sz, s.sz);
+    }
+  }
+}
+
+function drawTree(tr, t) {
+  const sway = REDUCED ? 0 : Math.sin(t * 1.3 + tr.seed) * 1.6;
+  shadowEllipse(tr.x, tr.y, 13, 5);
+  g.fillStyle = "#6b4a2e"; g.fillRect(tr.x - 3, tr.y - 15, 6, 15);
+  g.fillStyle = "#553a24"; g.fillRect(tr.x + 1, tr.y - 15, 2, 15);
+  const cx = tr.x + sway, cy = tr.y - 26;
+  const blob = (dx, dy, w, hh, col) => { g.fillStyle = col; g.fillRect(cx + dx - w / 2, cy + dy - hh / 2, w, hh); };
+  blob(0, 2, 30, 16, "#2f5f2b");
+  blob(0, -2, 26, 16, "#3f7d38");
+  blob(-6, -8, 16, 12, "#4a9040");
+  blob(6, -6, 14, 10, "#3f7d38");
+  blob(-4, -12, 10, 8, "#5aa94d");
+  for (let i = 0; i < 6; i++) {
+    const a = hash2(tr.seed * 10, i), b = hash2(i, tr.seed * 3);
+    g.fillStyle = a > 0.5 ? "#5aa94d" : "#2f5f2b";
+    g.fillRect(cx - 12 + a * 24, cy - 10 + b * 20, 2, 2);
+  }
+}
+
+function drawLamp(l, night) {
+  shadowEllipse(l.x, l.y, 6, 3);
+  g.fillStyle = "#2c2c38"; g.fillRect(l.x - 2, l.y - 46, 4, 46);
+  g.fillStyle = "#3a3a48";
+  g.beginPath();
+  g.moveTo(l.x - 6, l.y - 46); g.lineTo(l.x + 6, l.y - 46);
+  g.lineTo(l.x + 4, l.y - 52); g.lineTo(l.x - 4, l.y - 52); g.closePath(); g.fill();
+  g.fillStyle = night > 0.05 ? "#ffe6a2" : "#8b8b9c";
+  g.fillRect(l.x - 3, l.y - 47, 6, 4);
+  if (night > 0.05) {
+    glows.push({ x: l.x, y: l.y - 45, r: 74, col: "#ffdb8a", i: night });
+    g.fillStyle = rgba("#ffdb8a", 0.12 * night);
+    g.beginPath(); g.ellipse(l.x, l.y, 30, 12, 0, 0, 7); g.fill();
+  }
+}
+
+function drawFence(h) {
+  const p = h.plot, step = 7;
+  g.fillStyle = "#b98d5a";
+  const post = (x, y) => { g.fillRect(x, y - 12, 3, 12); g.fillStyle = "#8a6338"; g.fillRect(x, y - 12, 3, 2); g.fillStyle = "#b98d5a"; };
+  const rail = (x, y, w) => { g.fillRect(x, y - 9, w, 2); g.fillRect(x, y - 4, w, 2); };
+  for (let x = p.x; x <= p.x + p.w; x += step) {
+    if (p.gate === "S" && Math.abs(x - h.bx) < 11) continue;
+    post(x, p.y + p.h);
+  }
+  for (let x = p.x; x <= p.x + p.w; x += step) {
+    if (p.gate === "N" && Math.abs(x - h.bx) < 11) continue;
+    post(x, p.y);
+  }
+  for (let y = p.y; y <= p.y + p.h; y += step) { post(p.x, y); post(p.x + p.w, y); }
+  rail(p.x, p.y + p.h, p.w); rail(p.x, p.y, p.w);
+  g.save(); g.translate(0, 0);
+  g.fillStyle = "#b98d5a";
+  g.fillRect(p.x, p.y, 2, p.h); g.fillRect(p.x + p.w, p.y, 2, p.h);
+  g.restore();
+}
+
+function drawPot(x, y) {
+  shadowEllipse(x, y, 6, 3);
+  g.fillStyle = "#c07a48"; g.fillRect(x - 5, y - 6, 10, 6);
+  g.fillStyle = "#a5602f"; g.fillRect(x - 6, y - 8, 12, 3);
+  g.fillStyle = "#3f7d38"; g.fillRect(x - 4, y - 14, 8, 7);
+  g.fillStyle = "#5aa94d"; g.fillRect(x - 3, y - 16, 4, 4);
+  g.fillStyle = "#f2e34d"; g.fillRect(x - 3, y - 13, 2, 2);
+  g.fillStyle = "#e46b8a"; g.fillRect(x + 2, y - 12, 2, 2);
+}
+function drawMailbox(x, y) {
+  shadowEllipse(x, y, 5, 2);
+  g.fillStyle = "#5a5a68"; g.fillRect(x - 1, y - 12, 3, 12);
+  g.fillStyle = "#37415a"; g.fillRect(x - 5, y - 20, 12, 8);
+  g.fillStyle = "#2a3247"; g.fillRect(x - 5, y - 20, 12, 2);
+  g.fillStyle = "#c0432f"; g.fillRect(x + 6, y - 19, 2, 5);
+}
+
+function drawPerson(p, t, labels) {
+  const dir = p.dir === "W" ? "E" : p.dir;
+  const flip = p.dir === "W";
+  let frame;
+  if (!p.moving || p.wait > 0) frame = PEOPLE_SPR[dir][0];
+  else frame = PEOPLE_SPR[dir][Math.floor(p.phase / 5) % 2 ? 1 : 2];
+  shadowEllipse(p.x, p.y, 6, 2.5);
+  blit(g, frame, p.pal, Math.round(p.x - 6), Math.round(p.y - 16), flip);
+}
+
+function drawPet(pt, t) {
+  shadowEllipse(pt.x, pt.y, pt.kind === "cat" ? 7 : 9, pt.kind === "cat" ? 2.5 : 3);
+  let sprite;
+  const moving = Math.hypot(pt.tx - pt.x, pt.ty - pt.y) > 2 && pt.idle <= 0;
+  if (pt.kind === "cat") {
+    sprite = moving ? CAT_W[Math.floor(pt.phase / 4) % 4] : CAT_SIT;
+    blit(g, sprite, pt.pal, Math.round(pt.x - 8), Math.round(pt.y - 11), pt.flip);
+  } else {
+    sprite = moving ? DOG_W[Math.floor(pt.phase / 4) % 4] : DOG_SIT;
+    blit(g, sprite, pt.pal, Math.round(pt.x - 10), Math.round(pt.y - 12), pt.flip);
+  }
+}
+
+/* nameplates (screen space, after world) */
+function drawLabels() {
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.font = "700 10px Silkscreen, monospace";
+  g.textAlign = "center";
+  for (const h of HOUSES) {
+    const sx = VW / 2 + (h.bx - cam.x) * cam.zoom;
+    const sy = VH / 2 + (h.by - 58 - cam.y) * cam.zoom;
+    if (sx < -60 || sx > VW + 60 || sy < -20 || sy > VH + 20) continue;
+    const w = g.measureText(h.name).width + 14;
+    g.fillStyle = "rgba(10,11,22,0.82)";
+    g.fillRect(sx - w / 2, sy - 12, w, 16);
+    g.fillStyle = "#2fd3d3"; g.fillRect(sx - w / 2, sy + 4, w, 1);
+    g.fillStyle = "#e9e9f4"; g.fillText(h.name, sx, sy);
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   5 · time of day
+   ══════════════════════════════════════════════════════════════════════ */
+let timeOfDay = 17.4, autoTime = false, showLabels = true;
+function nightAmount(h) {
+  if (h >= 20 || h < 5) return 1;
+  if (h >= 8 && h < 17) return 0;
+  if (h >= 5 && h < 8) return (8 - h) / 3;
+  return (h - 17) / 3;
+}
+function drawAmbient(h) {
+  const n = nightAmount(h);
+  let warm = 0;
+  if (h >= 16 && h < 20) warm = Math.sin(((h - 16) / 4) * Math.PI) * 0.5;
+  if (h >= 5 && h < 8)  warm = Math.max(warm, Math.sin(((h - 5) / 3) * Math.PI) * 0.4);
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (warm > 0) { g.fillStyle = rgba("#ff8f43", warm * 0.2); g.fillRect(0, 0, VW, VH); }
+  if (n > 0)    { g.fillStyle = rgba("#0d1130", n * 0.62);   g.fillRect(0, 0, VW, VH); }
+}
+function drawGlows() {
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.globalCompositeOperation = "lighter";
+  for (const gl of glows) {
+    const sx = VW / 2 + (gl.x - cam.x) * cam.zoom;
+    const sy = VH / 2 + (gl.y - cam.y) * cam.zoom;
+    const r = gl.r * cam.zoom * 0.5;
+    const rg = g.createRadialGradient(sx, sy, 0, sx, sy, r);
+    rg.addColorStop(0, rgba(gl.col, 0.5 * gl.i));
+    rg.addColorStop(1, rgba(gl.col, 0));
+    g.fillStyle = rg;
+    g.beginPath(); g.arc(sx, sy, r, 0, 7); g.fill();
+  }
+  g.globalCompositeOperation = "source-over";
+}
+function updateClock() {
+  const hh = Math.floor(timeOfDay) % 24;
+  const mm = Math.floor((timeOfDay % 1) * 60);
+  document.getElementById("todClock").textContent =
+    String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0");
+  document.getElementById("todGlyph").textContent = nightAmount(timeOfDay) > 0.5 ? "☾" : "☀";
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   6 · simulation tick
+   ══════════════════════════════════════════════════════════════════════ */
+function stepPerson(p, dt) {
+  if (p.wait > 0) { p.wait -= dt; p.moving = false; return; }
+  p.moving = true;
+  const [tx, ty] = p.path[p.idx];
+  const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
+  if (d < 2) {
+    p.idx = (p.idx + 1) % p.path.length;
+    if (hash2(p.x | 0, p.y | 0) < 0.28) p.wait = 0.6 + Math.random() * 1.8;
+    return;
+  }
+  const mv = Math.min(d, p.speed * dt);
+  p.x += dx / d * mv; p.y += dy / d * mv;
+  p.phase += mv;
+  p.dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "E" : "W") : (dy > 0 ? "S" : "N");
+}
+function stepPet(pt, dt) {
+  if (pt.idle > 0) { pt.idle -= dt; return; }
+  const dx = pt.tx - pt.x, dy = pt.ty - pt.y, d = Math.hypot(dx, dy);
+  if (d < 2) {
+    pt.idle = 1.4 + Math.random() * 3.4;
+    const r = pt.region;
+    pt.tx = r.x + Math.random() * r.w;
+    pt.ty = r.y + Math.random() * r.h;
+    pt.dash = pt.kind === "dog" && Math.random() < 0.22;
+    return;
+  }
+  const sp = pt.speed * (pt.dash ? 2.4 : 1);
+  const mv = Math.min(d, sp * dt);
+  pt.x += dx / d * mv; pt.y += dy / d * mv;
+  pt.phase += mv * (pt.dash ? 1.5 : 1);
+  if (Math.abs(dx) > 0.5) pt.flip = dx < 0;
+}
+function stepSmoke(h, dt, t) {
+  if (!h.chimney || REDUCED) return;
+  h._acc = (h._acc || 0) + dt;
+  if (h._acc > 0.42) {
+    h._acc = 0;
+    h.smoke.push({ x: h.bx + 15.5, y: h.by - 34 - 21, vy: 7 + Math.random() * 4, a: 0.6, sz: 2, life: 0 });
+  }
+  for (let i = h.smoke.length - 1; i >= 0; i--) {
+    const s = h.smoke[i];
+    s.life += dt; s.y -= s.vy * dt; s.x += Math.sin(s.life * 2) * 6 * dt;
+    s.a -= dt * 0.28; s.sz = 2 + s.life * 2.4;
+    if (s.a <= 0) h.smoke.splice(i, 1);
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   7 · main loop
+   ══════════════════════════════════════════════════════════════════════ */
+let last = performance.now(), running = true;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!running) { requestAnimationFrame(frame); return; }
+
+  if (autoTime && !REDUCED) {
+    timeOfDay = (timeOfDay + dt * 0.5) % 24;
+    document.getElementById("todSlider").value = timeOfDay;
+    updateClock();
+  }
+  const night = nightAmount(timeOfDay);
+
+  PEOPLE.forEach(p => stepPerson(p, dt));
+  PETS.forEach(pt => stepPet(pt, dt));
+  HOUSES.forEach(h => stepSmoke(h, dt, now / 1000));
+
+  // ---- render ----
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = night > 0.5 ? "#0c1024" : "#7ec6e6";           // sky beyond world edge
+  g.fillRect(0, 0, VW, VH);
+
+  applyCam();
+  g.imageSmoothingEnabled = false;
+  if (groundReady) g.drawImage(groundCv, 0, 0);
+  glows = [];
+
+  // fences behind everything on their plot
+  HOUSES.forEach(drawFence);
+  HOUSES.forEach(h => {
+    drawMailbox(h.bx + (h.row === "A" ? 20 : -20), h.plot.gate === "S" ? h.plot.y + h.plot.h - 2 : h.plot.y + 2);
+    drawPot(h.bx - 34, h.by - 8); drawPot(h.bx + 34, h.by - 8);
+  });
+
+  const ents = [];
+  HOUSES.forEach(h => ents.push({ y: h.by, d: () => drawHouse(h, now / 1000, night) }));
+  TREES.forEach(tr => ents.push({ y: tr.y, d: () => drawTree(tr, now / 1000) }));
+  LAMPS.forEach(l => ents.push({ y: l.y, d: () => drawLamp(l, night) }));
+  PEOPLE.forEach(p => ents.push({ y: p.y, d: () => drawPerson(p, now / 1000, showLabels) }));
+  PETS.forEach(pt => ents.push({ y: pt.y, d: () => drawPet(pt, now / 1000) }));
+  ents.sort((a, b) => a.y - b.y);
+  ents.forEach(e => e.d());
+
+  drawAmbient(timeOfDay);
+  drawGlows();
+  if (showLabels) drawLabels();
+
+  requestAnimationFrame(frame);
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   8 · interior peek — furniture drawn to real tile footprints
+   ══════════════════════════════════════════════════════════════════════ */
+const GRID_W = 15, GRID_H = 11, TP = 24;
+const pkCv = document.getElementById("peekCanvas");
+const pk = pkCv.getContext("2d");
+pkCv.width = GRID_W * TP; pkCv.height = GRID_H * TP;
+
+const LAYOUTS = [
+  [["rug",4,4],["bed",1,3],["dresser",1,8],["couch",9,8],["tvstand",9,2],["tv",9,2],
+   ["bookshelf",12,6],["table",6,7],["chair",6,6],["pot",7,2],["lamp",13,9],["plant",5,2]],
+  [["rug",5,5],["bed",11,3],["couch",1,7],["tvstand",6,2],["tv",6,2],["bookshelf",1,3],
+   ["table",8,7],["chair",8,6],["chair",8,9],["dresser",12,8],["lamp",1,10],["pot",13,2],["plant",6,9]],
+  [["rug",4,3],["bed",1,6],["couch",10,3],["tvstand",1,2],["tv",1,2],["bookshelf",13,3],
+   ["table",6,7],["chair",6,9],["dresser",9,8],["lamp",13,9],["pot",8,2],["plant",11,8]]
+];
+const WALLS  = ["#b6c7d6", "#d6c2b6", "#c3d6c0", "#d8cbe0", "#e0d3b0", "#c9c2d8"];
+const FLOORS = ["#b98a52", "#a9793f", "#c89a5c"];
+const FP = {                                       // footprint w×h in tiles
+  rug: [6, 4], bed: [3, 4], couch: [4, 2], tvstand: [3, 1], tv: [3, 1],
+  bookshelf: [2, 3], table: [2, 2], chair: [1, 1], pot: [1, 1],
+  lamp: [1, 1], plant: [1, 1], dresser: [2, 1]
+};
+function rct(x, y, w, h, c) { pk.fillStyle = c; pk.fillRect(x, y, w, h); }
+
+function drawFurniture(type, tx, ty) {
+  const x = tx * TP, y = ty * TP, [fw, fh] = FP[type], W = fw * TP, H = fh * TP;
+  switch (type) {
+    case "rug":
+      rct(x, y, W, H, "#8a4b3a");
+      rct(x + 5, y + 5, W - 10, H - 10, "#a05c47");
+      pk.strokeStyle = "#c98a6a"; pk.lineWidth = 2;
+      pk.beginPath();
+      pk.moveTo(x + 8, y + H / 2); pk.lineTo(x + W / 2, y + 8);
+      pk.lineTo(x + W - 8, y + H / 2); pk.lineTo(x + W / 2, y + H - 8);
+      pk.closePath(); pk.stroke();
+      pk.fillStyle = "#d8b48c";
+      for (let i = x + 3; i < x + W - 3; i += 7) { pk.fillRect(i, y - 3, 3, 4); pk.fillRect(i, y + H - 1, 3, 4); }
+      break;
+    case "bed":
+      rct(x, y - 6, W, H + 6, "#6b4a30");               // frame + headboard lip
+      rct(x + 3, y, W - 6, H - 4, "#e9e4d7");           // mattress
+      rct(x + 3, y + H * 0.42, W - 6, H * 0.58 - 4, "#4f7cae");  // blanket
+      rct(x + 3, y + H * 0.42, W - 6, 3, "#6f9ac8");
+      rct(x + 6, y + 4, (W - 12) / 2 - 3, 12, "#fbfbf5");
+      rct(x + 6 + (W - 12) / 2 + 1, y + 4, (W - 12) / 2 - 3, 12, "#fbfbf5");
+      break;
+    case "couch":
+      rct(x, y - TP * 0.55, W, TP * 0.7, "#3f6f52");    // back
+      rct(x, y, W, H, "#4f8466");                       // seat
+      for (let i = 1; i < fw; i++) rct(x + i * TP - 1, y, 2, H, "#3f6f52");
+      rct(x - 3, y - TP * 0.4, 6, H + TP * 0.4, "#3a6249");
+      rct(x + W - 3, y - TP * 0.4, 6, H + TP * 0.4, "#3a6249");
+      break;
+    case "tvstand":
+      rct(x, y + 3, W, H - 6, "#5b4636");
+      rct(x, y + 3, W, 3, "#6e5642");
+      for (let i = 1; i < fw; i++) rct(x + i * TP - 1, y + 6, 2, H - 12, "#3f3226");
+      rct(x + 2, y + H - 3, 3, 3, "#3f3226"); rct(x + W - 5, y + H - 3, 3, 3, "#3f3226");
+      break;
+    case "tv": {
+      const sw = W * 0.94, sh = TP * 2.1, sx = x + (W - sw) / 2, sy = y - sh - 2;
+      rct(x + W / 2 - 2, y - 4, 4, 6, "#222");          // neck
+      rct(sx, sy, sw, sh, "#15151a");
+      rct(sx + 3, sy + 3, sw - 6, sh - 6, "#2b3b4a");
+      pk.fillStyle = "#41586b";
+      pk.beginPath(); pk.moveTo(sx + 3, sy + sh - 3); pk.lineTo(sx + sw * 0.5, sy + 3);
+      pk.lineTo(sx + sw * 0.5 + 8, sy + 3); pk.lineTo(sx + 3, sy + sh - 3); pk.fill();
+      break;
+    }
+    case "bookshelf":
+      rct(x, y, W, H, "#6b4a30");
+      rct(x + 2, y + 2, W - 4, H - 4, "#4a3320");
+      for (let s = 0; s < fh; s++) {
+        const sy = y + 4 + s * ((H - 8) / fh);
+        rct(x + 2, sy + (H - 8) / fh - 3, W - 4, 3, "#6b4a30");
+        for (let b = 0, bx = x + 5; bx < x + W - 6; b++, bx += 5) {
+          pk.fillStyle = ["#c0432f", "#2f6dc0", "#3aa657", "#c99a2e", "#7d4fbf", "#d7d7e0"][(s * 3 + b) % 6];
+          pk.fillRect(bx, sy + 3, 4, (H - 8) / fh - 8);
+        }
+      }
+      break;
+    case "table":
+      rct(x + 2, y + 2, W - 4, H - 4, "#7b5a3c");
+      rct(x + 2, y + 2, W - 4, 4, "#8d6c4c");
+      rct(x + 3, y + H - 6, 4, 6, "#5a4028"); rct(x + W - 7, y + H - 6, 4, 6, "#5a4028");
+      rct(x + 3, y - 2, 4, 5, "#5a4028"); rct(x + W - 7, y - 2, 4, 5, "#5a4028");
+      break;
+    case "chair":
+      rct(x + 3, y + 4, W - 6, H - 8, "#7b5a3c");
+      rct(x + 3, y - TP * 0.55, W - 6, TP * 0.6, "#6a4c32");
+      rct(x + 4, y + H - 5, 3, 5, "#5a4028"); rct(x + W - 7, y + H - 5, 3, 5, "#5a4028");
+      break;
+    case "dresser":
+      rct(x, y + 2, W, H - 4, "#6b4a30");
+      rct(x, y + 2, W, 3, "#7e5a3c");
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
+        rct(x + 3 + c * (W / 2), y + 5 + r * ((H - 8) / 2), W / 2 - 5, (H - 8) / 2 - 2, "#5a3f28");
+        rct(x + 3 + c * (W / 2) + (W / 2 - 5) / 2 - 1, y + 5 + r * ((H - 8) / 2) + 3, 3, 3, "#d8b48c");
+      }
+      break;
+    case "pot": {
+      const cx = x + TP / 2;
+      rct(cx - 6, y + TP - 10, 12, 8, "#c07a48");
+      rct(cx - 7, y + TP - 13, 14, 4, "#a5602f");
+      rct(cx - 5, y + TP - 22, 10, 10, "#3f7d38");
+      rct(cx - 3, y + TP - 26, 6, 6, "#5aa94d");
+      rct(cx - 4, y + TP - 20, 3, 3, "#f2e34d"); rct(cx + 2, y + TP - 18, 3, 3, "#e46b8a");
+      break;
+    }
+    case "plant": {
+      const cx = x + TP / 2;
+      rct(cx - 6, y + TP - 9, 12, 7, "#8a5a3a");
+      for (let i = 0; i < 5; i++) {
+        pk.save(); pk.translate(cx, y + TP - 8); pk.rotate((i - 2) * 0.5);
+        pk.fillStyle = i % 2 ? "#3f7d38" : "#4a9040";
+        pk.fillRect(-2, -TP * 1.8, 4, TP * 1.8); pk.restore();
+      }
+      break;
+    }
+    case "lamp": {
+      const cx = x + TP / 2;
+      pk.fillStyle = "#333"; pk.beginPath(); pk.ellipse(cx, y + TP - 3, 6, 3, 0, 0, 7); pk.fill();
+      rct(cx - 1.5, y - TP * 2, 3, TP * 3, "#444");
+      pk.fillStyle = "#e8cf8a";
+      pk.beginPath(); pk.moveTo(cx - 9, y - TP * 2); pk.lineTo(cx + 9, y - TP * 2);
+      pk.lineTo(cx + 6, y - TP * 2.9); pk.lineTo(cx - 6, y - TP * 2.9); pk.closePath(); pk.fill();
+      pk.fillStyle = "rgba(255,220,150,0.22)";
+      pk.beginPath(); pk.arc(cx, y - TP * 2, 26, 0, 7); pk.fill();
+      break;
+    }
+  }
+}
+function drawInterior(idx) {
+  const wall = WALLS[idx % WALLS.length], floor = FLOORS[idx % FLOORS.length];
+  const items = LAYOUTS[idx % LAYOUTS.length];
+  // floor planks
+  for (let ty = 0; ty < GRID_H; ty++) {
+    for (let tx = 0; tx < GRID_W; tx++) {
+      const alt = (tx + ty * 2) % 3 === 0;
+      rct(tx * TP, ty * TP, TP, TP, alt ? shade(floor, -0.06) : floor);
+      pk.fillStyle = "rgba(0,0,0,0.12)";
+      pk.fillRect(tx * TP, ty * TP, TP, 1);
+      pk.fillRect((tx * TP + ((ty % 2) ? TP / 2 : 0)) % (GRID_W * TP), ty * TP, 1, TP);
+    }
+  }
+  // back wall
+  rct(0, 0, GRID_W * TP, TP * 2, wall);
+  rct(0, TP * 2 - 3, GRID_W * TP, 3, shade(wall, -0.25));
+  rct(0, 0, GRID_W * TP, 4, shade(wall, 0.15));
+  // faint grid so footprints read as tile counts
+  pk.strokeStyle = "rgba(0,0,0,0.10)"; pk.lineWidth = 1;
+  for (let i = 0; i <= GRID_W; i++) { pk.beginPath(); pk.moveTo(i * TP, TP * 2); pk.lineTo(i * TP, GRID_H * TP); pk.stroke(); }
+  for (let i = 2; i <= GRID_H; i++) { pk.beginPath(); pk.moveTo(0, i * TP); pk.lineTo(GRID_W * TP, i * TP); pk.stroke(); }
+  // furniture: rug flat first, rest painter-sorted by base row
+  const sorted = items.slice().sort((a, b) => {
+    if (a[0] === "rug") return -1; if (b[0] === "rug") return 1;
+    return (a[2] + FP[a[0]][1]) - (b[2] + FP[b[0]][1]);
+  });
+  sorted.forEach(([t, tx, ty]) => drawFurniture(t, tx, ty));
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   9 · input
+   ══════════════════════════════════════════════════════════════════════ */
+let pointerDown = false, dragged = false, lastPX = 0, lastPY = 0;
+let pinchDist = 0;
+
+cv.addEventListener("pointerdown", e => {
+  pointerDown = true; dragged = false;
+  lastPX = e.clientX; lastPY = e.clientY;
+  cv.setPointerCapture(e.pointerId);
+  cv.classList.add("dragging");
+});
+cv.addEventListener("pointermove", e => {
+  if (!pointerDown) return;
+  const dx = e.clientX - lastPX, dy = e.clientY - lastPY;
+  if (Math.abs(dx) + Math.abs(dy) > 3) dragged = true;
+  cam.x -= dx / cam.zoom; cam.y -= dy / cam.zoom;
+  lastPX = e.clientX; lastPY = e.clientY;
+  userZoomed = true; clampCam();
+});
+cv.addEventListener("pointerup", e => {
+  pointerDown = false; cv.classList.remove("dragging");
+  if (!dragged) hitTest(e.clientX, e.clientY);
+});
+cv.addEventListener("pointercancel", () => { pointerDown = false; cv.classList.remove("dragging"); });
+
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const w0 = screenToWorld(e.clientX, e.clientY);
+  cam.zoom = clamp(cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89), 1.4, 6);
+  userZoomed = true;
+  const w1 = screenToWorld(e.clientX, e.clientY);
+  cam.x += w0.x - w1.x; cam.y += w0.y - w1.y;
+  clampCam();
+}, { passive: false });
+
+// basic two-finger pinch
+cv.addEventListener("touchmove", e => {
+  if (e.touches.length !== 2) return;
+  e.preventDefault();
+  const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                       e.touches[0].clientY - e.touches[1].clientY);
+  if (pinchDist) {
+    cam.zoom = clamp(cam.zoom * (d / pinchDist), 1.4, 6);
+    userZoomed = true; clampCam();
+  }
+  pinchDist = d;
+}, { passive: false });
+cv.addEventListener("touchend", () => { pinchDist = 0; });
+
+function hitTest(sx, sy) {
+  const w = screenToWorld(sx, sy);
+  for (let i = 0; i < HOUSES.length; i++) {
+    const h = HOUSES[i];
+    if (w.x > h.bx - 27 && w.x < h.bx + 27 && w.y > h.by - 58 && w.y < h.by + 6) {
+      openPeek(i); return;
+    }
+  }
+}
+
+/* ── HUD wiring ─────────────────────────────────────────────────────── */
+const btnLabels = document.getElementById("btnLabels");
+const btnAuto   = document.getElementById("btnAuto");
+const btnReset  = document.getElementById("btnReset");
+const slider    = document.getElementById("todSlider");
+
+btnLabels.addEventListener("click", () => {
+  showLabels = !showLabels;
+  btnLabels.classList.toggle("on", showLabels);
+});
+btnAuto.addEventListener("click", () => {
+  autoTime = !autoTime;
+  btnAuto.classList.toggle("on", autoTime);
+  if (REDUCED && autoTime) btnAuto.textContent = "AUTO (reduced-motion off)";
+});
+btnReset.addEventListener("click", () => {
+  userZoomed = false;
+  cam.x = WORLD_W / 2; cam.y = WORLD_H / 2 - 6;
+  resize();
+});
+slider.addEventListener("input", () => {
+  timeOfDay = parseFloat(slider.value);
+  autoTime = false; btnAuto.classList.remove("on");
+  updateClock();
+});
+
+const peekEl = document.getElementById("peek");
+function openPeek(i) {
+  const h = HOUSES[i];
+  document.getElementById("peekTitle").textContent = `Inside ${h.name}`;
+  document.getElementById("peekFlavour").textContent =
+    `${h.who}. Same floor plan the editor uses — furniture sits on the tile grid at its true size, ` +
+    `so a flower pot is one square and the bed is twelve. No more everything-is-an-icon.`;
+  pk.imageSmoothingEnabled = false;
+  drawInterior(h.layout);
+  peekEl.classList.add("open");
+}
+function closePeek() { peekEl.classList.remove("open"); }
+document.getElementById("peekClose").addEventListener("click", closePeek);
+peekEl.addEventListener("click", e => { if (e.target === peekEl) closePeek(); });
+window.addEventListener("keydown", e => { if (e.key === "Escape") closePeek(); });
+
+document.addEventListener("visibilitychange", () => { running = !document.hidden; last = performance.now(); });
+window.addEventListener("resize", resize);
+
+/* ── go ────────────────────────────────────────────────────────────── */
+if (REDUCED) btnAuto.textContent = "AUTO (needs motion)";
+resize();
+updateClock();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

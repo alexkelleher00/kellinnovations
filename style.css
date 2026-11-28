@@ -21,12 +21,6 @@
   --pad:       clamp(16px, 5vw, 48px);
   --gap:       clamp(14px, 3vw, 24px);
 
-  /* Eva & Scott wedding confetti (read by confetti.js) */
-  --party-pink:   #ff2d95;
-  --party-gold:   #ffd60a;
-  --party-violet: #a855ff;
-  --party-lime:   #7dff3c;
-  --party-white:  #ffffff;
 }
 
 /* ── Reset ── */
@@ -531,40 +525,6 @@ footer {
   font-weight: 800;
   color: var(--accent);
   letter-spacing: -1px;
-}
-
-/* Eva & Scott: neon pulse on the homepage countdown and wedding card */
-.countdown-wedding,
-.wedding-card {
-  border-color: var(--party-pink);
-  animation: weddingPulse 2.4s ease-in-out infinite;
-}
-
-.countdown-wedding .countdown-title { color: var(--party-gold); }
-
-.countdown-wedding #countdown {
-  background: linear-gradient(90deg, var(--party-pink), var(--party-gold), var(--accent), var(--party-violet), var(--party-pink));
-  background-size: 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: weddingShimmer 4s linear infinite;
-}
-
-@keyframes weddingPulse {
-  0%, 100% { box-shadow: 0 0 12px var(--party-pink); }
-  33%      { box-shadow: 0 0 26px var(--party-gold); }
-  66%      { box-shadow: 0 0 26px var(--accent); }
-}
-
-@keyframes weddingShimmer {
-  to { background-position: 300% 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .countdown-wedding,
-  .wedding-card,
-  .countdown-wedding #countdown { animation: none; }
 }
 
 /* ══════════════════════════════════════
