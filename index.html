@@ -184,6 +184,14 @@
         </div>
       </a>
 
+      <a href="https://grossvschinn.com/" class="project-card wedding-card">
+        <img src="images/GrossChinnWedding.jpg" alt="AnnaKathryn and Christopher's Wedding">
+        <div class="project-card-body">
+          <h3>AnnaKathryn &amp; Christopher</h3>
+          <p>Link to their wedding website.</p>
+        </div>
+      </a>
+
     </section>
   </div>
 
@@ -206,6 +214,12 @@
     </section>
   </div>
 
+  <!-- Wedding Countdown -->
+  <div class="countdown-container countdown-wedding">
+    <div class="countdown-title">Countdown to AnnaKathryn &amp; Christopher's Wedding</div>
+    <div id="countdown">Loading…</div>
+  </div>
+
 </main>
 
 <footer>
@@ -213,6 +227,24 @@
 </footer>
 
 <script>
+  const target = new Date("2027-10-09T00:00:00").getTime();
+
+  function tick() {
+    const diff = target - Date.now();
+    if (diff <= 0) {
+      document.getElementById("countdown").textContent = "Today's the day! 🎉";
+      return;
+    }
+    const d = Math.floor(diff / 86400000);
+    const h = Math.floor((diff % 86400000) / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    const s = Math.floor((diff % 60000) / 1000);
+    document.getElementById("countdown").textContent = `${d}d ${h}h ${m}m ${s}s`;
+  }
+
+  tick();
+  setInterval(tick, 1000);
+
   /* ── Credit Card Disclaimer ── */
   function showCreditDisclaimer(e) {
     e.preventDefault();
@@ -275,5 +307,6 @@
   </div>
 </div>
 
+<script src="confetti.js"></script>
 </body>
 </html>
